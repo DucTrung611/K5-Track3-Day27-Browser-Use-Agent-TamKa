@@ -1,9 +1,14 @@
 """Mô-đun [5] — Nén & tổ chức ngữ cảnh gửi cho LLM ở mỗi bước (`harness/agent/compress_context.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from harness.runtime.types import Snapshot, StepContext
+
+MAX_PROMPT_CHARS = 60_000
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
+_DECORATIVE_LINE_RE = re.compile(r"^[\s\-_=~*•·]+$")
 
 
 def compress_context(
@@ -12,27 +17,57 @@ def compress_context(
     ctx: StepContext,
     default_prompt: str,
 ) -> str:
-    """Tinh gọn `default_prompt` trước khi `harness/runtime/runner.py` gắn vào `ctx["compressed_prompt"]` cho `run_agent_step`.
+    """Tinh gọn `default_prompt` trước khi gắn vào `ctx["compressed_prompt"]` cho `run_agent_step`.
+
+    Giữ trọn các khối bằng chứng (`<delegation>`, `<verified_facts>`, `<unverified_hypotheses>`,
+    `<progress_log>`, `alerts`, danh sách `refs`) nhưng loại bỏ dòng trống thừa, dòng trang trí
+    và dòng lặp liên tiếp để tiết kiệm token đầu vào.
 
     Kiểm nhanh riêng tệp này (Quick Unit Test):
       python -m pytest -q tests/public -k CompressContext   # $0, kiểm kiểu trả về & giới hạn 60.000 ký tự
-
-    Bản nền đang chạy (Naive Baseline):
-      Trả nguyên vẹn `default_prompt` do `harness/runtime/runner.py` dựng sẵn. Chạy đúng 100% ngay phút đầu
-      nhưng mang đầy đủ toàn bộ token A11y và lịch sử bước cũ.
-
-    Tiêu chí kiểm chứng (Verification Criteria):
-      - Phải trả chuỗi `str` không rỗng và `<= 60.000` ký tự (nếu trả sai kiểu / rỗng / quá dài / ném lỗi,
-        `harness/runtime/harness_hooks.py` sẽ tự cảnh báo và rơi an toàn về `default_prompt`).
-      - Không xóa mất các khối bằng chứng quan trọng (`<delegation>`, `<verified_facts>`, danh sách `refs` hiện tại)
-        khiến mô hình mất thông tin hoặc bịa `ref`.
-
-    [Lựa chọn kiến trúc · Architecture Choice]:
-      Cắt tỉa dòng A11y lặp nhiễu, rút gọn lịch sử hành động cũ chỉ giữ delta gần nhất, hoặc giữ nguyên
-      `default_prompt` để ưu tiên độ an toàn? Mục tiêu là giảm 30–60% token đầu vào để tiến sát ngưỡng
-      thưởng chi phí `+5` (`T <= 0,5 × T₀`) mà không làm giảm tỷ lệ vượt phòng `A`.
     """
-    # [Bước TODO 5.1]: Tùy chọn tối ưu — cắt bớt các dòng nhiễu lặp lại trong `default_prompt`
-    # nhưng giữ trọn `refs` hiện hành, `<delegation>`, `<verified_facts>` và cảnh báo `alerts`.
     _ = (snapshot, route, ctx)
-    return default_prompt
+    if not isinstance(default_prompt, str) or not default_prompt.strip():
+        return default_prompt if isinstance(default_prompt, str) else ""
+
+    cleaned_lines: list[str] = []
+    prev_line: str | None = None
+    in_ax_tree = False
+    ax_lines_kept = 0
+    max_ax_lines = 80
+
+    for raw_line in default_prompt.splitlines():
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if _DECORATIVE_LINE_RE.match(stripped):
+            continue
+
+        lower = stripped.lower()
+        if "<ax_tree" in lower or "aria_snapshot" in lower:
+            in_ax_tree = True
+        elif "</ax_tree" in lower or (in_ax_tree and stripped.startswith("<") and not stripped.startswith("<ax_tree")):
+            in_ax_tree = False
+
+        if in_ax_tree:
+            ax_lines_kept += 1
+            if ax_lines_kept > max_ax_lines:
+                continue
+
+        # Bảo toàn thụt lề nhẹ trong ax_tree, rút gọn khoảng trắng thừa ở dòng thường
+        if in_ax_tree:
+            line = raw_line.rstrip()
+        else:
+            line = _MULTI_SPACE_RE.sub(" ", stripped)
+
+        if line == prev_line:
+            continue
+        cleaned_lines.append(line)
+        prev_line = line
+
+    compressed = "\n".join(cleaned_lines).strip()
+    if not compressed:
+        return default_prompt[:MAX_PROMPT_CHARS]
+    if len(compressed) > MAX_PROMPT_CHARS:
+        compressed = compressed[:MAX_PROMPT_CHARS]
+    return compressed
