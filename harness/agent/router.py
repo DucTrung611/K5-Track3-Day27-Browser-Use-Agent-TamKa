@@ -131,7 +131,21 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
 
     # Ưu tiên ô xác thực, sau đó nhận diện kệ qua ảnh và các nút chọn vị trí.
     shelf = has_shelf_slots or len(img_refs) >= 2 or (context_id == "muc_luc" and img_refs)
+    # Nếu ở phòng kệ ảnh nhưng ĐÃ gặp cảnh báo (vd. mở khóa sai mã sau khi gemini-decision-1 chọn nhầm sách mồi)
+    # -> nâng thẳng lên gemini-3.8-flash KÈM ảnh chụp màn hình (send_image=True, use_visual_decision=False) để nhìn thật 6 cuốn sách!
     if shelf and not (has_otp_input or has_password_input):
+        if has_alert or failures >= 2:
+            return {
+                "model": MODEL_STRONG,
+                "reasoning_effort": "medium",
+                "max_output_tokens": None,
+                "temperature": 0.0,
+                "send_image": True,
+                "use_visual_decision": False,
+                "context_id": "muc_luc",
+                "subgoal": "nhìn ảnh chụp kệ sách đối chiếu lại tờ dặn sau khi mã khóa bị từ chối",
+                "reason": f"kệ ảnh có cảnh báo/lỗi lặp (alert={has_alert}, failures={failures}) -> nâng lên {MODEL_STRONG} kèm ảnh thật",
+            }
         return {
             "model": MODEL_FORM,
             "reasoning_effort": "low",

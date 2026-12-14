@@ -64,6 +64,10 @@ def _shelf(refs, close, body, ctx, route, notes):
                 return _act(close)
         # 4. Cận cảnh Tờ dặn
         if re.search("tờ dặn", close["name"], re.I):
+            mm = re.search(r"(?:lấy giúp|nhờ bạn|rút giúp|tìm giúp)[^\n]*:\s*\n*(.+)", body, re.I)
+            if mm and mm.group(1).strip():
+                notes["request"] = mm.group(1).strip()
+                return _act(close)
             lines = [s.strip() for s in body.splitlines() if s.strip() and not s.startswith("—")]
             if lines:
                 notes["request"] = max(lines, key=len)
@@ -77,13 +81,14 @@ def _shelf(refs, close, body, ctx, route, notes):
 
     img_count = sum(1 for r in refs if r.get("role") == "img" or r.get("tag") == "img")
     if not route.get("use_visual_decision") or img_count < 4:
-        return _act(_find(refs, "^Đèn bàn"))
+        lamp = _find(refs, r"^Đèn", region="^Căn phòng$") or _find(refs, r"^Đèn|đèn chiếu|đèn bàn")
+        return _act(lamp)
     if not notes.get("request"):
-        return _act(_find(refs, "^Tờ dặn"))
+        return _act(_find(refs, r"Tờ dặn"))
     if not digit:
-        return _act(_find(refs, "^Ngăn thẻ"))
+        return _act(_find(refs, r"Ngăn thẻ"))
     if notes.get("digits"):
-        return _act(_find(refs, "^Hộp kho[áa]|^Hộp khóa"))
+        return _act(_find(refs, r"Hộp kh[oó][aá]"))
     # Kết quả thị giác do runtime trả về trong route_and_tools, không lấy từ nội dung trang.
     tools = re.search(r"<route_and_tools>(.*?)</route_and_tools>", ctx["compressed_prompt"], re.S)
     pick = re.search(r'"vision_shelf_result"\s*:\s*"SLOT_(\d+)\b', tools[1]) if tools else None

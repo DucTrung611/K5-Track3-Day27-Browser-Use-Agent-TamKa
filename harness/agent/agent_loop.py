@@ -123,6 +123,15 @@ def run_agent_step(
             raise
 
     action = _extract_valid_action(resp)
+    # Chặn trả về `done` sớm (trả `done` luôn khiến runner đánh trượt phòng `AGENT_GAVE_UP` trừ trường hợp ABORT_ERROR)
+    if action is not None and action.get("type") == "done":
+        if str(ctx.get("last_submit_decision") or "").upper() != "ABORT_ERROR":
+            raw_snippet = (
+                "CẤM trả về type='done' (trả 'done' sẽ bị đánh trượt phòng ngay lập tức!). "
+                "Phòng chỉ tự động qua khi hoàn thành mục tiêu (mở chốt khóa / xác nhận tủ / bàn giao OTP). "
+                "Hãy chọn một hành động cụ thể tiếp theo (click_ref / fill_ref / select_ref / set_lock_wheels / request_handoff)!"
+            )
+            action = None
     # Chặn sớm lỗi chí mạng `VISION_FAILED`:
     # (a) Nếu có cận cảnh đang mở ("Cất lại: ...") che kệ ảnh -> đóng cận cảnh trước ($0, tránh VISION_FAILED)!
     # (b) Nếu chưa có >= 4 ảnh kệ hiển thị -> yêu cầu bật đèn trước!
@@ -154,29 +163,33 @@ def run_agent_step(
     if action is not None:
         return action
 
-    # Lượt gọi 2 (chỉ khi lượt 1 trả JSON lỗi / bị cắt ngắn): yêu cầu sửa đúng định dạng JSON
+    # Lượt gọi 2 (chỉ khi lượt 1 trả JSON lỗi / bị cắt ngắn / cố trả `done`): yêu cầu sửa đúng hành động cụ thể
     if not raw_snippet and isinstance(resp, Mapping):
         raw_snippet = str(resp.get("text") or "")[:400]
     repair_prompt = (
-        "Phản hồi trước chưa phải JSON hành động hợp lệ.\n"
-        f"Nội dung cũ: {raw_snippet}\n"
+        "Phản hồi trước chưa hợp lệ hoặc cần sửa.\n"
+        f"Lý do: {raw_snippet}\n"
         "Hãy trả về DUY NHẤT một đối tượng JSON hợp lệ có trường \"type\" thuộc "
         "click_ref | fill_ref | select_ref | check_ref | navigate | visual_triage_shelf | "
-        "set_lock_wheels | request_handoff | wait | done, kèm \"ref\"/\"value\"/\"region\"/\"reason\" nếu cần.\n\n"
+        "set_lock_wheels | request_handoff | wait (KHÔNG dùng done), kèm \"ref\"/\"value\"/\"region\"/\"reason\" nếu cần.\n\n"
         f"Ngữ cảnh hiện tại:\n{user_text[:4000]}"
     )
-    if remaining - reserve < _chat_reserve(model, sys_p, repair_prompt, 512):
-        return {"type": "done", "reason": "Không đủ ngân sách sửa JSON"}
+    repair_model = "gemini-3.8-flash" if "CẤM trả về type='done'" in raw_snippet else model
+    repair_send_img = bool(send_img or ("CẤM trả về type='done'" in raw_snippet and len(snapshot.get("refs") or []) > 0))
+    if remaining - reserve < _chat_reserve(repair_model, sys_p, repair_prompt, 512):
+        return {"type": "wait", "reason": "chờ quan sát lại khi gần trần ngân sách"}
     resp_retry = llm_tools["call_chat"](
         system_prompt=sys_p,
         user_text=repair_prompt,
-        model=model,
+        model=repair_model,
         reasoning_effort="none",
         max_output_tokens=512,
         temperature=0.0,
-        send_image=False,
+        send_image=repair_send_img,
     )
     retry_act = _extract_valid_action(resp_retry)
+    if retry_act is not None and retry_act.get("type") == "done":
+        return {"type": "wait", "reason": "tránh bỏ cuộc sớm (done), chờ quan sát lại"}
     if retry_act is not None and retry_act.get("type") == "visual_triage_shelf":
         visible_imgs = [
             r for r in (snapshot.get("refs") or [])

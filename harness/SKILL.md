@@ -16,7 +16,7 @@ Làm đúng thứ tự 1 → 2 → 3 → 4 → 5 (không gọi `visual_triage_sh
 2. Mở Ngăn thẻ đồng → bấm Kéo ngăn thẻ ra để lấy chữ số đầu (`shelf_digit`), rồi Cất lại.
 3. Khi kệ 6 ảnh đã sáng, gọi `visual_triage_shelf` với `query` là mô tả vừa đọc (không gọi lặp nếu đã có kết quả). Mở đúng sách tìm được.
 4. Đọc mã `LC-xx` trên gáy sách (2 chữ số sau gạch nối là 2 số cuối, vẫn là giả thuyết), rồi Cất lại.
-5. Mở Hộp khóa đồng, dùng ĐÚNG 1 lệnh `{"type":"set_lock_wheels","code":"XYZ"}` (không bấm từng nút tăng/giảm), rồi bấm Mở chốt khóa đồng. Không đoán mò.
+5. Mở Hộp khóa đồng, dùng ĐÚNG 1 lệnh `{"type":"set_lock_wheels","code":"XYZ"}` (không bấm từng nút tăng/giảm), rồi bấm Mở chốt khóa đồng. Không đoán mò và tuyệt đối không trả về `done`. Nếu mở khóa báo sai mã, hãy Cất lại hộp khóa, nhìn ảnh chụp kệ 6 sách đối chiếu lại Tờ dặn (tránh sách bị dán băng dính thu hồi/rách) để mở đúng cuốn khác lấy mã `LC-xx` mới rồi thử lại 1 lần.
 
 ## [CONTEXT: khi_ap]
 
