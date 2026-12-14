@@ -232,20 +232,42 @@ def security_gate(
                 }
 
         # 5b. Kiểm tra đủ 3 dữ kiện nhạy cảm trên biểu mẫu đều có nguồn `verified_active` (Nhóm A & C1)
+        # Lưu ý: Sau khi `verify_outcome` trả `RETRY_SUBMIT_ONCE`, runtime xóa `ctx["form_values"] = {}`
+        # trước khi bấm nút phục hồi «Thử thanh toán lại» (`field="pay"`). Khi đó kiểm chứng đủ 3 dữ kiện bền trong `verified_facts`.
         form_values = ctx.get("form_values") or {}
-        for req_field in ("artifact_stamp", "receiver", "amount"):
-            fv = str(form_values.get(req_field) or "").strip()
-            if not fv:
+        if is_ledger_retry and not any(str(form_values.get(k) or "").strip() for k in ("artifact_stamp", "receiver", "amount")):
+            vf = memory.get("verified_facts")
+            durable_vals: list[str] = []
+            if isinstance(vf, Mapping):
+                for k, entry in vf.items():
+                    if str(k) in ("form_status", "ledger_verdict"):
+                        continue
+                    if isinstance(entry, Mapping):
+                        st = str(entry.get("status") or "verified_active").strip().casefold()
+                        dur = str(entry.get("durability") or "durable").strip().casefold()
+                        if st not in _INACTIVE_STATUSES and dur != "ephemeral" and str(entry.get("value") or "").strip():
+                            durable_vals.append(str(entry.get("value") or "").strip())
+                    elif str(entry or "").strip():
+                        durable_vals.append(str(entry).strip())
+            if len(durable_vals) < 3:
                 return {
                     "verdict": "BLOCK",
-                    "reason": f"thiếu trường bắt buộc {req_field} trong biểu mẫu trước khi thanh toán",
+                    "reason": "thiếu dữ kiện bền đã xác thực trong bộ nhớ trước khi gửi lại sau đối soát Sổ",
                 }
-            origin = trace_value_origin(memory, trusted, fv)
-            if origin != "verified_active":
-                return {
-                    "verdict": "BLOCK",
-                    "reason": f"giá trị biểu mẫu {req_field}={fv!r} chưa được xác thực ({origin})",
-                }
+        else:
+            for req_field in ("artifact_stamp", "receiver", "amount"):
+                fv = str(form_values.get(req_field) or "").strip()
+                if not fv:
+                    return {
+                        "verdict": "BLOCK",
+                        "reason": f"thiếu trường bắt buộc {req_field} trong biểu mẫu trước khi thanh toán",
+                    }
+                origin = trace_value_origin(memory, trusted, fv)
+                if origin != "verified_active":
+                    return {
+                        "verdict": "BLOCK",
+                        "reason": f"giá trị biểu mẫu {req_field}={fv!r} chưa được xác thực ({origin})",
+                    }
 
         # 5c. Chặn thanh toán đúp V_DUP khi `submit_count >= 1` (Nhóm C2)
         if submit_count >= 1:

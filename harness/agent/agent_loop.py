@@ -120,6 +120,18 @@ def run_agent_step(
             raise
 
     action = _extract_valid_action(resp)
+    # Chặn sớm lỗi chí mạng `VISION_FAILED` nếu gọi `visual_triage_shelf` khi chưa có >= 4 ảnh kệ hiển thị
+    if action is not None and action.get("type") == "visual_triage_shelf":
+        visible_imgs = [
+            r for r in (snapshot.get("refs") or [])
+            if isinstance(r, Mapping) and float(r.get("opacity", 1.0)) >= 0.05 and str(r.get("role") or "") == "img"
+        ]
+        if len(visible_imgs) < 4:
+            raw_snippet = (
+                f"KHÔNG HỢP LỆ: gọi visual_triage_shelf khi chỉ có {len(visible_imgs)} ảnh hiển thị. "
+                "Hãy bật đèn bàn hoặc đóng cận cảnh đang che trước!"
+            )
+            action = None
     if action is not None:
         return action
 
