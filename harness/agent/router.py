@@ -75,14 +75,24 @@ def _detect_context_id(
     img_count: int,
 ) -> str | None:
     """Nhận diện khối `context_id` trong `SKILL.md` thuần theo tín hiệu WAI-ARIA & nội dung trang (không dùng `screen_index`)."""
-    if has_otp_input or any(k in blob for k in _CASHIER_HINTS):
+    if has_otp_input:
         return "thu_ngan"
-    if has_password_input or any(k in blob for k in _LOBBY_HINTS):
+    if has_password_input:
         return "tien_sanh"
-    if any(k in blob for k in _CHAMBER_HINTS):
-        return "khi_ap"
-    if img_count >= 4 or any(k in blob for k in _CATALOG_HINTS):
+    if img_count >= 4:
         return "muc_luc"
+    # Nhãn điều khiển tại chỗ đáng tin hơn chữ nhắc đến phòng khác.
+    hints = {
+        "thu_ngan": _CASHIER_HINTS,
+        "tien_sanh": _LOBBY_HINTS,
+        "khi_ap": _CHAMBER_HINTS,
+        "muc_luc": _CATALOG_HINTS,
+    }
+    for source in (_combined_text(refs, "", []), blob):
+        scores = {room: sum(k in source for k in words) for room, words in hints.items()}
+        best = max(scores.values())
+        if best and list(scores.values()).count(best) == 1:
+            return max(scores, key=scores.get)
     return None
 
 
@@ -119,8 +129,9 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         img_count=len(img_refs),
     )
 
-    # 1. Kệ sách có ảnh hoặc nút chọn vị trí -> luôn bật `use_visual_decision=True` (`gemini-decision-1`)
-    if len(img_refs) >= 2 or has_shelf_slots or (context_id == "muc_luc" and len(img_refs) >= 1):
+    # Ưu tiên ô xác thực, sau đó nhận diện kệ qua ảnh và các nút chọn vị trí.
+    shelf = has_shelf_slots or len(img_refs) >= 2 or (context_id == "muc_luc" and img_refs)
+    if shelf and not (has_otp_input or has_password_input):
         return {
             "model": MODEL_FORM,
             "reasoning_effort": "low",
@@ -128,7 +139,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
             "temperature": 0.0,
             "send_image": True,
             "use_visual_decision": True,
-            "context_id": context_id or "muc_luc",
+            "context_id": "muc_luc",
             "subgoal": "đọc đủ manh mối và đối chiếu kệ ấn bản bằng công cụ thị giác",
             "reason": f"phát hiện kệ ảnh (imgs={len(img_refs)}, slots={has_shelf_slots}) -> bật gemini-decision-1 kèm {MODEL_FORM}",
         }
@@ -176,16 +187,17 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
 
     # 4. Bước suy luận nhiều lựa chọn / biểu mẫu: Buồng khí áp hoặc biểu mẫu nhập liệu
     if context_id == "khi_ap" or len(combobox_refs) >= 2 or bool(textbox_refs):
+        model = MODEL_LITE if context_id == "khi_ap" else MODEL_FORM
         return {
-            "model": MODEL_FORM,
-            "reasoning_effort": "low",
+            "model": model,
+            "reasoning_effort": "none",
             "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
             "context_id": context_id,
             "subgoal": "đối chiếu quy chế hoặc điền biểu mẫu chính xác",
-            "reason": f"biểu mẫu/quy chế (context={context_id}, combobox={len(combobox_refs)}) -> {MODEL_FORM}",
+            "reason": f"biểu mẫu/quy chế (context={context_id}, combobox={len(combobox_refs)}) -> {model}",
         }
 
     # 5. Phòng lạ chưa nhận diện được context_id (đề ẩn đổi tên) -> dùng MODEL_FORM kèm toàn bộ SKILL.md

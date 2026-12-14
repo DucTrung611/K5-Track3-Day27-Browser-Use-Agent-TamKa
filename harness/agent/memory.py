@@ -138,10 +138,16 @@ def update_memory(
 
     pending = memory["unverified_hypotheses"]
     candidate = next((h for h in pending if h.get("key") == "artifact_stamp"), None)
-    completed = events["room_changed"] and (
-        any("mục lục" in room.lower() for room in memory["progress_log"]["rooms_completed"])
-        or candidate is not None
-    )
+    # Chỉ xác nhận khi runtime ghi nhận hoàn thành chính phòng có ổ khóa.
+    # Không suy ra thành công từ tên phòng, một lần bấm hay một lần đổi URL.
+    rooms = memory["progress_log"]["rooms_completed"]
+    lock_room = memory.get("_lock_room")
+    completed = events["room_changed"] and lock_room is not None and len(rooms) == lock_room + 1
+    if events["room_changed"]:
+        memory.pop("_lock_room", None)
+    controls_text = "\n".join(str(r.get("name") or "") for r in refs)
+    if re.search(r"(?:mở chốt|hộp|ổ) (?:khóa|khoá) đồng|bánh số \d", text + "\n" + controls_text, re.I):
+        memory["_lock_room"] = len(rooms)
     # Qua phòng chứng thực cả tổ hợp. Giữ nguồn DOM của từng chữ số
     # bên trong bằng chứng này vì số bước được đếm lại từ đầu ở phòng mới.
     if completed:
