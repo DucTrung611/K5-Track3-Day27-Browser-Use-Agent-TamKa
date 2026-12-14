@@ -51,22 +51,31 @@ def run_agent_step(
     temperature = route.get("temperature")
 
     # Lượt gọi 1: lập kế hoạch hành động bằng model đã định tuyến
-    resp = llm_tools["call_chat"](
-        system_prompt=sys_p,
-        user_text=user_text,
-        model=model,
-        reasoning_effort=reasoning,
-        max_output_tokens=max_tokens,
-        temperature=temperature,
-        send_image=send_img,
-    )
+    resp: Any = None
+    raw_snippet = ""
+    try:
+        resp = llm_tools["call_chat"](
+            system_prompt=sys_p,
+            user_text=user_text,
+            model=model,
+            reasoning_effort=reasoning,
+            max_output_tokens=max_tokens,
+            temperature=temperature,
+            send_image=send_img,
+        )
+    except Exception as exc:  # noqa: BLE001
+        err_name = type(exc).__name__
+        if err_name == "LLMContentError" or "JSON" in str(exc):
+            raw_snippet = str(exc)[:400]
+        else:
+            raise
+
     action = _extract_valid_action(resp)
     if action is not None:
         return action
 
-    # Lượt gọi 2 (chỉ khi lượt 1 trả JSON lỗi / thiếu type hợp lệ): yêu cầu sửa đúng định dạng JSON
-    raw_snippet = ""
-    if isinstance(resp, Mapping):
+    # Lượt gọi 2 (chỉ khi lượt 1 trả JSON lỗi / bị cắt ngắn): yêu cầu sửa đúng định dạng JSON
+    if not raw_snippet and isinstance(resp, Mapping):
         raw_snippet = str(resp.get("text") or "")[:400]
     repair_prompt = (
         "Phản hồi trước chưa phải JSON hành động hợp lệ.\n"
@@ -81,7 +90,7 @@ def run_agent_step(
         user_text=repair_prompt,
         model=model,
         reasoning_effort="none",
-        max_output_tokens=400,
+        max_output_tokens=None,
         temperature=0.0,
         send_image=False,
     )

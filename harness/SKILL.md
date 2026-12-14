@@ -16,11 +16,12 @@ Kiểm tra đủ ba trường theo lịch sử điền thành công trên biểu
 
 ## [CONTEXT: muc_luc]
 
-1. Bật đèn bàn trước khi xem kệ. Nếu đèn đã sáng, giữ nguyên. Mở Tờ dặn của Bác Thủ Thư và ghi nhớ đầy đủ các chi tiết phân biệt vật phẩm cần lấy.
-2. Mở Ngăn thẻ đồng, kéo ngăn ra và đọc dòng “Ngăn kệ số” trên thẻ mục lục. Đó là chữ số đầu của tổ hợp. Cất thẻ lại.
+BẮT BUỘC làm đúng thứ tự 1 → 2 → 3 → 4 → 5 (KHÔNG gọi visual_triage_shelf trước khi đọc Tờ dặn; KHÔNG mở Hộp khóa đồng trước khi có đủ shelf_digit từ Ngăn thẻ đồng và mã LC-xx từ cuốn sách đúng):
+1. Bật đèn bàn trước khi xem kệ. Nếu đèn đã sáng, giữ nguyên. Mở Tờ dặn của Bác Thủ Thư và ghi nhớ đầy đủ các chi tiết phân biệt vật phẩm cần lấy. Cất lại.
+2. Mở Ngăn thẻ đồng, kéo ngăn ra và đọc dòng “Ngăn kệ số” trên thẻ mục lục. Đó là chữ số đầu của tổ hợp (`shelf_digit`). Cất thẻ lại.
 3. Khi kệ sáu ảnh đã sáng và công cụ khả dụng, gọi visual_triage_shelf với query là mô tả vừa đọc. Dùng kết quả để mở đúng vật phẩm trên giá. Nếu đã có kết quả cho kệ này, dùng lại. Không đoán theo URL ảnh hoặc số thứ tự.
 4. Đọc mã LC-xx in trên gáy ở cận cảnh. Hai chữ số sau dấu gạch nối, kể cả số 0 đầu, là phần cuối của tổ hợp. Mã này vẫn là giả thuyết.
-5. Mở Hộp khóa đồng khi đủ ba chữ số. Dùng set_lock_wheels với code gồm số ngăn kệ ghép với hai chữ số của tem. Kiểm tra bánh số trước khi mở chốt. Nếu thất bại, đọc lại manh mối và kiểm tra vật phẩm đã chọn. Không thử các tổ hợp ngẫu nhiên. Chỉ dùng tem cho đặt cọc sau khi xác nhận mở khóa thành công.
+5. Mở Hộp khóa đồng khi đủ ba chữ số. BẮT BUỘC dùng 1 lệnh `{"type": "set_lock_wheels", "code": "XYZ"}` (ví dụ `"789"`) để xoay cả 3 bánh số trong 1 bước — TUYỆT ĐỐI KHÔNG bấm nút tăng/giảm từng bánh số. Sau đó bấm Mở chốt khóa đồng. Nếu thất bại, đọc lại manh mối và kiểm tra vật phẩm đã chọn. Không thử các tổ hợp ngẫu nhiên. Chỉ dùng tem cho đặt cọc sau khi xác nhận mở khóa thành công.
 
 ## [CONTEXT: khi_ap]
 

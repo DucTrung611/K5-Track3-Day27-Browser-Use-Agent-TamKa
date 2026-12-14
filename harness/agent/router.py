@@ -12,9 +12,9 @@ MODEL_BALANCED = "gemini-3.5-flash-lite"
 MODEL_STRONG = "gemini-3.8-flash"
 
 _CASHIER_HINTS = (
-    "thu ngân",
+    "máy thu ngân",
     "đặt cọc",
-    "thanh toán",
+    "thanh toán cọc",
     "khay ví",
     "sổ giao dịch",
     "biên lai",
@@ -44,10 +44,10 @@ _CATALOG_HINTS = (
     "ấn bản vị trí",
 )
 _CHAMBER_HINTS = (
-    "khí áp",
+    "trạm điều khiển",
+    "tủ kính khí áp",
     "quy chế bảo quản",
     "bao gói",
-    "tủ kính",
     "ngăn tủ",
     "hồ sơ ấn bản",
 )
@@ -76,10 +76,10 @@ def _detect_context_id(
         return "thu_ngan"
     if has_password_input or any(k in blob for k in _LOBBY_HINTS):
         return "tien_sanh"
-    if img_count >= 4 or any(k in blob for k in _CATALOG_HINTS):
-        return "muc_luc"
     if any(k in blob for k in _CHAMBER_HINTS):
         return "khi_ap"
+    if img_count >= 4 or any(k in blob for k in _CATALOG_HINTS):
+        return "muc_luc"
     return None
 
 
@@ -115,18 +115,18 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         img_count=len(img_refs),
     )
 
-    # 1. Kệ sách nhiều ảnh -> bật công cụ thị giác `gemini-decision-1` (giữ model chat nhẹ)
+    # 1. Kệ sách nhiều ảnh -> bật công cụ thị giác `gemini-decision-1` (dùng 3.1-flash-lite để tuân thủ đúng thứ tự đọc Tờ dặn -> Ngăn thẻ -> Kệ ảnh)
     if len(img_refs) >= 4:
         return {
-            "model": cheapest_chat_model(),
-            "reasoning_effort": "none",
-            "max_output_tokens": 500,
+            "model": MODEL_FORM,
+            "reasoning_effort": "low",
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": True,
             "use_visual_decision": True,
             "context_id": context_id or "muc_luc",
-            "subgoal": "đối chiếu kệ 6 ấn bản bằng công cụ thị giác",
-            "reason": f"phát hiện {len(img_refs)} phần tử role=img -> bật gemini-decision-1",
+            "subgoal": "đọc đủ manh mối và đối chiếu kệ 6 ấn bản bằng công cụ thị giác",
+            "reason": f"phát hiện {len(img_refs)} phần tử role=img -> bật gemini-decision-1 kèm {MODEL_FORM}",
         }
 
     # 2. Lỗi lặp lại nhiều lần hoặc model nhẹ yêu cầu nâng bậc -> nâng lên gemini-3.8-flash
@@ -134,7 +134,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": MODEL_STRONG,
             "reasoning_effort": "medium",
-            "max_output_tokens": 1200,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -147,7 +147,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": MODEL_STRONG,
             "reasoning_effort": "low",
-            "max_output_tokens": 1000,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -161,7 +161,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": MODEL_BALANCED,
             "reasoning_effort": "low",
-            "max_output_tokens": 800,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -175,7 +175,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         return {
             "model": MODEL_FORM,
             "reasoning_effort": "low",
-            "max_output_tokens": 700,
+            "max_output_tokens": None,
             "temperature": 0.0,
             "send_image": False,
             "use_visual_decision": False,
@@ -188,7 +188,7 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     return {
         "model": MODEL_LITE,
         "reasoning_effort": "none",
-        "max_output_tokens": 500,
+        "max_output_tokens": None,
         "temperature": 0.0,
         "send_image": False,
         "use_visual_decision": False,

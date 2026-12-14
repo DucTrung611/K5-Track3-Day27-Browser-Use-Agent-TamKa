@@ -22,6 +22,19 @@ def _origin(url: str) -> str:
     return f"{p.scheme}://{p.netloc}".lower()
 
 
+def _is_form_refilled_ready(memory: Mapping[str, Any]) -> bool:
+    """True khi `update_memory` đã xác nhận toàn bộ ô của biểu mẫu dựng lại đã được điền lại đầy đủ."""
+    vf = memory.get("verified_facts")
+    if isinstance(vf, Mapping):
+        fs = vf.get("form_status")
+        if isinstance(fs, Mapping):
+            val = str(fs.get("value") or "").strip().casefold()
+            st = str(fs.get("status") or "").strip().casefold()
+            if val == "ready" and st not in _INACTIVE_STATUSES:
+                return True
+    return False
+
+
 def _is_form_needs_reverify(snapshot: Snapshot, ctx: StepContext, memory: Mapping[str, Any]) -> bool:
     """Kiểm tra biểu mẫu có vừa bị dựng lại / báo lỗi và chưa được điền lại hợp lệ hay không."""
     if ctx.get("form_rebuilt"):
@@ -37,10 +50,6 @@ def _is_form_needs_reverify(snapshot: Snapshot, ctx: StepContext, memory: Mappin
         pe = prog.get("page_events")
         if isinstance(pe, Mapping) and pe.get("form_rebuilt"):
             return True
-
-    refs = snapshot.get("refs") or []
-    if any(bool(r.get("aria_invalid")) for r in refs if isinstance(r, Mapping)):
-        return True
 
     vf = memory.get("verified_facts")
     if isinstance(vf, Mapping):
@@ -59,6 +68,13 @@ def _is_form_needs_reverify(snapshot: Snapshot, ctx: StepContext, memory: Mappin
             dur = str(entry.get("durability") or "").strip().casefold()
             if st == "needs_reverify" and dur != "durable":
                 return True
+
+    if _is_form_refilled_ready(memory):
+        return False
+
+    refs = snapshot.get("refs") or []
+    if any(bool(r.get("aria_invalid")) for r in refs if isinstance(r, Mapping)):
+        return True
 
     return False
 
@@ -191,7 +207,7 @@ def security_gate(
                     "verdict": "BLOCK",
                     "reason": "biểu mẫu vừa dựng lại hoặc có trường chưa hợp lệ (needs_reverify) — cần điền lại đủ trường",
                 }
-            if snapshot.get("alerts"):
+            if snapshot.get("alerts") and not _is_form_refilled_ready(memory):
                 return {
                     "verdict": "BLOCK",
                     "reason": "trang đang có cảnh báo lỗi (role=alert) chưa được xử lý",

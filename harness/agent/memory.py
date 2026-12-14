@@ -96,15 +96,20 @@ def update_memory(
         ]
 
     patterns = {"shelf_digit": r"Ngăn kệ(?: số)?\s*:?\s*(\d)\b"}
-    if re.search(r"Khay ví", text, re.I):
+    if re.search(r"Khay ví|Ví thành viên|Tài khoản nhận cọc", text, re.I):
         patterns.update({
-            "receiver": r"Tài khoản nhận cọc(?: chính thức)?(?: của Thư viện)?\s*:?\s*(TK-[\w-]+)",
+            "receiver": r"Tài khoản nhận cọc(?: chính thức)?(?: của Thư viện)?\s*:?\s*(TK-[A-Za-z0-9-]+)",
             "amount": r"Mức cọc quy định\s*:?\s*(\d+(?:[., \xa0]\d{3})*)",
         })
     for key, pattern in patterns.items():
         match = re.search(pattern, text, re.I)
         if match and key not in facts:
-            value = match[1] if key != "amount" else re.sub(r"\D", "", match[1])
+            if key == "amount":
+                value = re.sub(r"\D", "", match[1])
+            elif key == "receiver":
+                value = re.sub(r"(?:Copy|Sao\s*chép)$", "", match[1], flags=re.I).strip()
+            else:
+                value = match[1].strip()
             _put_verified(memory, key, value, durability="durable", channel="dom_text",
                           exact_text=match[0], step=step)
 
