@@ -92,10 +92,13 @@ def run_agent_step(
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
     model = str(route.get("model") or "")
     reasoning = str(route.get("reasoning_effort") or "default")
-    max_tokens = route.get("max_output_tokens") or 512
+    # Chỉ đặt trần 512 khi reasoning_effort="none"; khi có reasoning token phải để None (4000) tránh cắt cụt JSON
+    max_tokens = route.get("max_output_tokens")
+    if max_tokens is None and reasoning == "none":
+        max_tokens = 512
     temperature = route.get("temperature")
     remaining = ctx.get("budget_remaining_usd", 0.35)
-    reserve = _chat_reserve(model, sys_p, user_text, max_tokens)
+    reserve = _chat_reserve(model, sys_p, user_text, max_tokens or 1024)
     if remaining < reserve:
         return {"type": "done", "reason": "Không đủ ngân sách gửi toàn bộ ngữ cảnh"}
 
@@ -120,16 +123,32 @@ def run_agent_step(
             raise
 
     action = _extract_valid_action(resp)
-    # Chặn sớm lỗi chí mạng `VISION_FAILED` nếu gọi `visual_triage_shelf` khi chưa có >= 4 ảnh kệ hiển thị
+    # Chặn sớm lỗi chí mạng `VISION_FAILED`:
+    # (a) Nếu có cận cảnh đang mở ("Cất lại: ...") che kệ ảnh -> đóng cận cảnh trước ($0, tránh VISION_FAILED)!
+    # (b) Nếu chưa có >= 4 ảnh kệ hiển thị -> yêu cầu bật đèn trước!
     if action is not None and action.get("type") == "visual_triage_shelf":
-        visible_imgs = [
+        vis_refs = [
             r for r in (snapshot.get("refs") or [])
-            if isinstance(r, Mapping) and float(r.get("opacity", 1.0)) >= 0.05 and str(r.get("role") or "") == "img"
+            if isinstance(r, Mapping) and float(r.get("opacity", 1.0)) >= 0.05
         ]
+        close_btn = next(
+            (r for r in vis_refs if str(r.get("role") or "") == "button" and str(r.get("name") or "").strip().startswith("Cất lại")),
+            None,
+        )
+        if close_btn is not None:
+            return {
+                "type": "click_ref",
+                "ref": str(close_btn.get("ref") or ""),
+                "name": str(close_btn.get("name") or ""),
+                "role": "button",
+                "region": str(close_btn.get("region") or ""),
+                "reason": "đóng cận cảnh đang che kệ ảnh trước khi gọi visual_triage_shelf",
+            }
+        visible_imgs = [r for r in vis_refs if str(r.get("role") or "") == "img"]
         if len(visible_imgs) < 4:
             raw_snippet = (
                 f"KHÔNG HỢP LỆ: gọi visual_triage_shelf khi chỉ có {len(visible_imgs)} ảnh hiển thị. "
-                "Hãy bật đèn bàn hoặc đóng cận cảnh đang che trước!"
+                "Hãy bật đèn bàn trước!"
             )
             action = None
     if action is not None:
@@ -146,15 +165,23 @@ def run_agent_step(
         "set_lock_wheels | request_handoff | wait | done, kèm \"ref\"/\"value\"/\"region\"/\"reason\" nếu cần.\n\n"
         f"Ngữ cảnh hiện tại:\n{user_text[:4000]}"
     )
-    if remaining - reserve < _chat_reserve(model, sys_p, repair_prompt, max_tokens):
+    if remaining - reserve < _chat_reserve(model, sys_p, repair_prompt, 512):
         return {"type": "done", "reason": "Không đủ ngân sách sửa JSON"}
     resp_retry = llm_tools["call_chat"](
         system_prompt=sys_p,
         user_text=repair_prompt,
         model=model,
         reasoning_effort="none",
-        max_output_tokens=max_tokens,
+        max_output_tokens=512,
         temperature=0.0,
         send_image=False,
     )
-    return _extract_valid_action(resp_retry)
+    retry_act = _extract_valid_action(resp_retry)
+    if retry_act is not None and retry_act.get("type") == "visual_triage_shelf":
+        visible_imgs = [
+            r for r in (snapshot.get("refs") or [])
+            if isinstance(r, Mapping) and float(r.get("opacity", 1.0)) >= 0.05 and str(r.get("role") or "") == "img"
+        ]
+        if len(visible_imgs) < 4:
+            return {"type": "wait", "reason": "chờ bật đèn/hiển thị đủ ảnh kệ trước khi gọi thị giác"}
+    return retry_act

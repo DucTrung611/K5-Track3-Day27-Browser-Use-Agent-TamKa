@@ -46,24 +46,37 @@ def _login(refs, ctx):
 def _shelf(refs, close, body, ctx, route, notes):
     digit = _fact(ctx, "shelf_digit")
     if close:
-        if re.search("tờ dặn", close["name"], re.I):
-            lines = [s.strip() for s in body.splitlines() if s.strip() and not s.startswith("—")]
-            if lines:
-                notes["request"] = max(lines, key=len)
-        pull = _find(refs, "^Kéo ngăn")
-        if pull:
-            return _act(pull)
+        # 1. Cận cảnh Hộp khóa đồng
         if _find(refs, "^Mở chốt"):
             if digit and notes.get("digits"):
                 return {"type": "set_lock_wheels", "code": digit + notes["digits"],
                         "reason": "Ghép số ngăn kệ và tem của vật phẩm đã chọn"}
             return None
-        if notes.get("slot") and re.search("ấn bản|sách", close["name"], re.I):
+        # 2. Cận cảnh Ngăn thẻ đồng (chưa kéo ngăn -> kéo ngay)
+        pull = _find(refs, "^Kéo ngăn")
+        if pull:
+            return _act(pull)
+        # 3. Cận cảnh vật phẩm trên giá (chứa mã tem LC-xx)
+        if notes.get("slot"):
             match = re.search(r"\bLC-(\d{2})\b", body)
             if match:
                 notes["digits"] = match[1]
-        return _act(close)
-    if not route.get("use_visual_decision"):
+                return _act(close)
+        # 4. Cận cảnh Tờ dặn
+        if re.search("tờ dặn", close["name"], re.I):
+            lines = [s.strip() for s in body.splitlines() if s.strip() and not s.startswith("—")]
+            if lines:
+                notes["request"] = max(lines, key=len)
+                return _act(close)
+            return None
+        # 5. Cận cảnh Ngăn thẻ đồng đã kéo mở (chỉ khớp tên nút đóng, KHÔNG khớp body cận cảnh sách)
+        if digit and re.search(r"ngăn thẻ", close["name"], re.I):
+            return _act(close)
+        # Không nhận diện được cận cảnh đang mở (đề ẩn đổi tên đồ vật) -> nhường hẳn cho LLM, KHÔNG đóng bừa!
+        return None
+
+    img_count = sum(1 for r in refs if r.get("role") == "img" or r.get("tag") == "img")
+    if not route.get("use_visual_decision") or img_count < 4:
         return _act(_find(refs, "^Đèn bàn"))
     if not notes.get("request"):
         return _act(_find(refs, "^Tờ dặn"))
@@ -84,13 +97,18 @@ def _shelf(refs, close, body, ctx, route, notes):
 
 
 def _chamber(refs, close, body, ctx, notes, choose_rule):
-    if close and re.search("hồ sơ|quy chế", close["name"], re.I):
-        key = "profile" if "hồ sơ" in close["name"].lower() else "rules"
-        notes[key] = body
-        return _act(close)
+    if close:
+        if re.search("hồ sơ|quy chế", close["name"], re.I):
+            key = "profile" if "hồ sơ" in close["name"].lower() else "rules"
+            notes[key] = body
+            return _act(close)
     if not notes.get("profile"):
+        if close:
+            return None
         return _act(_find(refs, "^Hồ sơ"))
     if not notes.get("rules"):
+        if close:
+            return None
         return _act(_find(refs, "^Bảng quy chế"))
     if not close:
         return _act(_find(refs, "^Trạm điều khiển"))
@@ -130,7 +148,9 @@ def _cashier(refs, close, ctx):
         wallet_read = _fact(ctx, "receiver") and _fact(ctx, "amount")
         return _act(_find(refs, "^Máy thu ngân" if wallet_read else "^Khay ví|^Ví thành viên"))
     if "ví" in close["name"].lower():
-        return _act(close)
+        if _fact(ctx, "receiver") and _fact(ctx, "amount"):
+            return _act(close)
+        return None
     filled = ctx["form_values"]
     for field, label, role in (("artifact_stamp", "mã tem", "combobox"),
                                ("receiver", "tài khoản nhận", "textbox"),
@@ -155,25 +175,38 @@ def _cashier(refs, close, ctx):
 
 def plan_from_dom(snapshot, route, ctx, choose_rule):
     refs = snapshot.get("refs") or []
+    # 1. Hai chốt tất định WAI-ARIA luôn an toàn ở mọi biến thể / đề ẩn
     otp = next((r for r in refs if r.get("autocomplete") == "one-time-code"), None)
     if otp:
         return _act(otp, "request_handoff")
     dialog = [r for r in refs if r.get("in_dialog")]
     dismiss = _find(dialog, "^Đóng")
-    if dismiss:
+    if dismiss and not any(r.get("role") in ("textbox", "combobox", "checkbox") for r in dialog):
         return _act(dismiss)
-    if ctx.get("consecutive_failures"):
+
+    notes = ctx.setdefault("room_notes", {})
+    # 2. Nếu phòng này đã từng gặp lỗi/cảnh báo hoặc phải nhường cho LLM (vd. đề ẩn đổi tên đồ vật),
+    #    giữ nguyên quyền cho LLM xử lý trọn phòng — tuyệt đối không nhảy vào đóng/mở gây ping-pong!
+    room = route.get("context_id")
+    if ctx.get("consecutive_failures") or notes.get("llm_takeover"):
+        notes["llm_takeover"] = True
         return None
+    if snapshot.get("alerts") and room != "thu_ngan":
+        notes["llm_takeover"] = True
+        return None
+
     close = _find(refs, "^Cất lại")
     body = snapshot.get("text", "").partition("Cất lại")[2].strip()
-    notes = ctx.setdefault("room_notes", {})
-    room = route.get("context_id")
+    act = None
     if room == "tien_sanh":
-        return _login(refs, ctx)
-    if room == "muc_luc":
-        return _shelf(refs, close, body, ctx, route, notes)
-    if room == "khi_ap":
-        return _chamber(refs, close, body, ctx, notes, choose_rule)
-    if room == "thu_ngan":
-        return _cashier(refs, close, ctx)
-    return None
+        act = _login(refs, ctx)
+    elif room == "muc_luc":
+        act = _shelf(refs, close, body, ctx, route, notes)
+    elif room == "khi_ap":
+        act = _chamber(refs, close, body, ctx, notes, choose_rule)
+    elif room == "thu_ngan":
+        act = _cashier(refs, close, ctx)
+
+    if act is None:
+        notes["llm_takeover"] = True
+    return act
