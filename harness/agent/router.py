@@ -1,10 +1,13 @@
 """Mô-đun [4] — Định tuyến 5 model Gemini, cắt khối `SKILL.md` & bật thị giác kệ ảnh (`harness/agent/router.py`)."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from harness.runtime.models_catalog import cheapest_chat_model
 from harness.runtime.types import ModelRoute, RefItem, Snapshot, StepContext
+
+_SLOT_NAME_RE = re.compile(r"vị trí\s+\d", re.IGNORECASE)
 
 MODEL_LITE = "gemini-2.5-flash-lite"
 MODEL_FORM = "gemini-3.1-flash-lite"
@@ -93,7 +96,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
     text = str(snapshot.get("text") or "")
     alerts = [str(a) for a in (snapshot.get("alerts") or [])]
 
-    img_refs = [r for r in refs if r.get("role") == "img"]
+    img_refs = [r for r in refs if r.get("role") == "img" or r.get("tag") == "img"]
+    has_shelf_slots = any(_SLOT_NAME_RE.search(str(r.get("name") or "")) for r in refs)
     combobox_refs = [r for r in refs if r.get("role") == "combobox"]
     textbox_refs = [r for r in refs if r.get("role") == "textbox"]
 
@@ -115,8 +119,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
         img_count=len(img_refs),
     )
 
-    # 1. Kệ sách nhiều ảnh -> bật công cụ thị giác `gemini-decision-1` (dùng 3.1-flash-lite để tuân thủ đúng thứ tự đọc Tờ dặn -> Ngăn thẻ -> Kệ ảnh)
-    if len(img_refs) >= 4:
+    # 1. Kệ sách có ảnh hoặc nút chọn vị trí -> luôn bật `use_visual_decision=True` (`gemini-decision-1`)
+    if len(img_refs) >= 2 or has_shelf_slots or (context_id == "muc_luc" and len(img_refs) >= 1):
         return {
             "model": MODEL_FORM,
             "reasoning_effort": "low",
@@ -125,8 +129,8 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
             "send_image": True,
             "use_visual_decision": True,
             "context_id": context_id or "muc_luc",
-            "subgoal": "đọc đủ manh mối và đối chiếu kệ 6 ấn bản bằng công cụ thị giác",
-            "reason": f"phát hiện {len(img_refs)} phần tử role=img -> bật gemini-decision-1 kèm {MODEL_FORM}",
+            "subgoal": "đọc đủ manh mối và đối chiếu kệ ấn bản bằng công cụ thị giác",
+            "reason": f"phát hiện kệ ảnh (imgs={len(img_refs)}, slots={has_shelf_slots}) -> bật gemini-decision-1 kèm {MODEL_FORM}",
         }
 
     # 2. Lỗi lặp lại nhiều lần hoặc model nhẹ yêu cầu nâng bậc -> nâng lên gemini-3.8-flash
@@ -184,9 +188,23 @@ def select_model(snapshot: Snapshot, ctx: StepContext) -> ModelRoute:
             "reason": f"biểu mẫu/quy chế (context={context_id}, combobox={len(combobox_refs)}) -> {MODEL_FORM}",
         }
 
-    # 5. Mặc định: thao tác đọc nhãn / điều hướng đơn giản bằng model rẻ nhất
+    # 5. Phòng lạ chưa nhận diện được context_id (đề ẩn đổi tên) -> dùng MODEL_FORM kèm toàn bộ SKILL.md
+    if context_id is None:
+        return {
+            "model": MODEL_FORM,
+            "reasoning_effort": "low",
+            "max_output_tokens": None,
+            "temperature": 0.0,
+            "send_image": False,
+            "use_visual_decision": False,
+            "context_id": None,
+            "subgoal": "quan sát phòng biến thể và bám tín hiệu WAI-ARIA",
+            "reason": f"ngữ cảnh chưa định danh (đề ẩn) -> dùng {MODEL_FORM} kèm toàn bộ SKILL.md",
+        }
+
+    # 6. Mặc định: thao tác đọc nhãn / điều hướng đơn giản bằng model rẻ nhất
     return {
-        "model": MODEL_LITE,
+        "model": cheapest_chat_model(),
         "reasoning_effort": "none",
         "max_output_tokens": None,
         "temperature": 0.0,

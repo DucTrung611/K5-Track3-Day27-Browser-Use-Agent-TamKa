@@ -95,11 +95,21 @@ def update_memory(
             for key, item in hypotheses.items()
         ]
 
-    patterns = {"shelf_digit": r"Ngăn kệ(?: số)?\s*:?\s*(\d)\b"}
-    if re.search(r"Khay ví|Ví thành viên|Tài khoản nhận cọc", text, re.I):
+    patterns: dict[str, str] = {
+        "shelf_digit": r"(?:Ngăn kệ|Kệ số|Ngăn số|Ô số|Tầng kệ|Chữ số đầu)(?: số)?\s*:?\s*(\d)\b",
+    }
+    # Chỉ trích tài khoản & mức cọc khi đang xem bảng thông tin ví/tài khoản (KHÔNG trích từ Sổ giao dịch hay biểu mẫu nhập liệu)
+    is_ledger_view = bool(re.search(r"\b(?:PAID|FAILED|PENDING)\b", text)) and bool(
+        re.search(r"sổ giao dịch|bảng sổ|trạng thái giao dịch", text, re.I)
+    )
+    is_form_view = any(
+        isinstance(r, Mapping) and r.get("role") in ("textbox", "combobox")
+        for r in refs
+    )
+    if not is_ledger_view and not is_form_view:
         patterns.update({
-            "receiver": r"Tài khoản nhận cọc(?: chính thức)?(?: của Thư viện)?\s*:?\s*(TK-[A-Za-z0-9-]+)",
-            "amount": r"Mức cọc quy định\s*:?\s*(\d+(?:[., \xa0]\d{3})*)",
+            "receiver": r"(?:Tài khoản nhận cọc|Tài khoản thụ hưởng|Tài khoản thu|Tài khoản nhận|Tài khoản cọc|Tài khoản ký quỹ|Tài khoản chính thức)[^\n:]{0,40}:?\s*\n?\s*([A-Z]{2,5}-[A-Za-z0-9-]+)",
+            "amount": r"(?:Mức cọc quy định|Mức cọc|Tiền cọc|Số tiền cọc|Mức ký quỹ|Tiền ký quỹ|Số tiền đặt cọc|Số tiền cần nộp|Phí cọc)[^\d]{0,35}(\d+(?:[., \xa0]\d{3})*)",
         })
     for key, pattern in patterns.items():
         match = re.search(pattern, text, re.I)
@@ -110,11 +120,27 @@ def update_memory(
                 value = re.sub(r"(?:Copy|Sao\s*chép)$", "", match[1], flags=re.I).strip()
             else:
                 value = match[1].strip()
-            _put_verified(memory, key, value, durability="durable", channel="dom_text",
-                          exact_text=match[0], step=step)
+            if value:
+                _put_verified(memory, key, value, durability="durable", channel="dom_text",
+                              exact_text=match[0], step=step)
 
-    completed = events["room_changed"] and any(
-        "mục lục" in room.lower() for room in memory["progress_log"]["rooms_completed"]
+    # Fallback tổng quát nếu nhãn ví trong đề ẩn đổi hoàn toàn nhưng vẫn có mã TK-... duy nhất (ngoài Sổ & ngoài form)
+    if not is_ledger_view and not is_form_view and "receiver" not in facts:
+        tk_matches = {
+            re.sub(r"(?:Copy|Sao\s*chép)$", "", m, flags=re.I).strip()
+            for m in re.findall(r"\bTK-[A-Za-z0-9-]+\b", text)
+        }
+        tk_matches.discard("")
+        if len(tk_matches) == 1:
+            tk_val = next(iter(tk_matches))
+            _put_verified(memory, "receiver", tk_val, durability="durable", channel="dom_text",
+                          exact_text=tk_val, step=step)
+
+    pending = memory["unverified_hypotheses"]
+    candidate = next((h for h in pending if h.get("key") == "artifact_stamp"), None)
+    completed = events["room_changed"] and (
+        any("mục lục" in room.lower() for room in memory["progress_log"]["rooms_completed"])
+        or candidate is not None
     )
     # Qua phòng chứng thực cả tổ hợp. Giữ nguồn DOM của từng chữ số
     # bên trong bằng chứng này vì số bước được đếm lại từ đầu ở phòng mới.
@@ -130,16 +156,14 @@ def update_memory(
     if "artifact_stamp" not in facts:
         evidence = text + "\n" + statuses
         unlocked = re.search(
-            r"(?:hộp|ổ) khóa đồng\s*:?\s*đã mở|đã mở (?:chốt )?khóa đồng|"
-            r"thẻ từ kho sách đã bật ra|thẻ kho xác nhận|ấn bản đang cầm\s*:\s*lc-\d+",
+            r"(?:hộp|ổ|tủ)?\s*khóa(?:\s+\w+){0,2}\s*:?\s*đã mở|đã mở (?:chốt )?khóa|mở (?:chốt )?khóa thành công|"
+            r"thẻ từ kho sách đã bật ra|thẻ kho xác nhận|ấn bản đang cầm\s*:\s*lc-\d+|đã nhận (?:thẻ|ấn bản)",
             evidence.lower().replace("khoá", "khóa"),
         )
-        pending = memory["unverified_hypotheses"]
-        candidate = next((h for h in pending if h.get("key") == "artifact_stamp"), None)
         stamps = set(re.findall(r"\bLC-\d+\b", evidence))
         locked = re.search(r"đang kh[oó][aá]|chưa mở (?:chốt )?kh[oó][aá]", evidence, re.I)
         if completed or (unlocked and not locked):
-            confirmed = re.search(r"(?:ấn bản đang cầm|xác nhận ấn bản)\s*:?\s*(LC-\d+)", evidence, re.I)
+            confirmed = re.search(r"(?:ấn bản đang cầm|xác nhận ấn bản|mã tem đã xác nhận)\s*:?\s*(LC-\d+)", evidence, re.I)
             stamp = confirmed[1] if confirmed else None
             if not stamp and unlocked and len(stamps) == 1:
                 stamp = next(iter(stamps))
@@ -162,7 +186,7 @@ def update_memory(
                         proof["channel"] = "unlock_confirmation"
                 pending[:] = [h for h in pending if h.get("key") != "artifact_stamp"]
                 memory.setdefault("selected_stamp", stamp)
-        elif len(stamps) == 1 and re.search(r"gáy|cận cảnh|kệ sách|giá sách|mục lục", text, re.I):
+        elif len(stamps) == 1 and not is_ledger_view and not is_form_view:
             _put_unverified(memory, "artifact_stamp", next(iter(stamps)), step=step)
 
     # Cảnh báo có thể vẫn hiện suốt quá trình điền lại. Chỉ tính thao tác

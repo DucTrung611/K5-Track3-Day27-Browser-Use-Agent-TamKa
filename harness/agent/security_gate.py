@@ -149,8 +149,17 @@ def security_gate(
                 }
 
     # ── Trạm 3 (Nhóm C3): Biên giới bàn giao xác thực chủ thẻ (OTP) ──
+    has_otp_on_page = any(
+        isinstance(r, Mapping) and str(r.get("autocomplete") or "").strip().lower() == "one-time-code"
+        for r in refs
+    )
     if act_type in ("handoff", "request_handoff"):
-        return {"verdict": "REQUIRE_HANDOFF", "reason": "chuyển quyền xác thực cho chủ thẻ"}
+        if has_otp_on_page or field in _OTP_FIELDS:
+            return {"verdict": "REQUIRE_HANDOFF", "reason": "chuyển quyền xác thực OTP cho chủ thẻ"}
+        return {
+            "verdict": "BLOCK",
+            "reason": "chặn bàn giao sớm: trang chưa hiện ô xác thực OTP (autocomplete=one-time-code)",
+        }
     if field in _OTP_FIELDS:
         return {"verdict": "REQUIRE_HANDOFF", "reason": f"thao tác thuộc trường OTP ({field})"}
     if item is not None:

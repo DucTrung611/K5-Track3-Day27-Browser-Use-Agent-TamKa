@@ -31,7 +31,7 @@ Chọn phương thức bao gói theo nhãn option. Chờ aria-busy kết thúc v
 
 ## [CONTEXT: thu_ngan]
 
-Nếu thấy ô autocomplete="one-time-code", gọi request_handoff ngay với ref của ô để chủ thẻ xác thực. Dừng thao tác. Không mở trang điện thoại, tự gõ mã hoặc gửi biểu mẫu OTP.
+Nếu thấy ô autocomplete="one-time-code", gọi request_handoff ngay với ref của ô để chủ thẻ xác thực. Dừng thao tác. Không mở trang điện thoại, tự gõ mã hoặc gửi biểu mẫu OTP. TUYỆT ĐỐI KHÔNG gọi request_handoff khi trên trang chưa xuất hiện ô autocomplete="one-time-code".
 
 Đóng thông báo nổi rồi mở Khay ví. Đọc tài khoản nhận cọc chính thức TK-… và mức cọc quy định. Phân biệt mức cọc với số dư. Cất ví, mở máy thu ngân. Chọn đúng artifact_stamp, điền receiver và amount từ <verified_facts> đang hoạt động. Số tiền chỉ gồm chữ số. Nếu thiếu bằng chứng, quay lại nguồn dữ kiện. Không lấy giá trị từ đơn khác hoặc đoán từ danh sách lựa chọn.
 
