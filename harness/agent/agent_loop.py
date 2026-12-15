@@ -85,8 +85,6 @@ def run_agent_step(
     action = plan_from_dom(snapshot, route, ctx, choose_rule)
     if action:
         return action
-    if ctx.get("room_notes", {}).get("rule", "") is None:
-        return {"type": "done", "reason": "Chưa xác định được dòng quy chế trong ngân sách"}
     sys_p = llm_tools["compose_system_prompt"](route.get("context_id"))
     user_text = str(ctx.get("compressed_prompt") or "")
     send_img = bool(route.get("send_image", False) and not route.get("use_visual_decision", False))
